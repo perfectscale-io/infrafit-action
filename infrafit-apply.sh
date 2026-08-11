@@ -451,12 +451,12 @@ clusters_json="$(ps_get "/clusters")" \
 cluster_count="$(jq '.data | length' <<<"$clusters_json")"
 log "discovered ${cluster_count} cluster(s)"
 
-# uid → display name (used in PR/issue bodies only; never for routing)
+# cluster id → display name (used in PR/issue bodies only; never for routing)
 declare -A CLUSTER_NAME_BY_UID
 while IFS=$'\t' read -r uid name; do
   CLUSTER_NAME_BY_UID["$uid"]="$name"
 done < <(jq -r \
-  '.data[] | select(.uid != null and .uid != "") | [.uid, .name] | @tsv' \
+  '.data[] | select(.id != null and .id != "") | [.id, .name] | @tsv' \
   <<<"$clusters_json")
 
 # ─── state ────────────────────────────────────────────────────────────────────
