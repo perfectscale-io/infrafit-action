@@ -251,14 +251,18 @@ Editing rules:
    ".spec.disruption.consolidationPolicy").  In the values file, the same
    field lives under NodePools.<pool_name>.<path_after_.spec.> (e.g.
    NodePools.${pool_name}.disruption.consolidationPolicy).
-2. "replace" and "add": set the target field to recommendedValue, preserving
-   the surrounding YAML structure, indentation, and inline comments exactly.
-3. "remove": delete the field entirely.  For list elements matched by a key
+2. "replace" (or an empty operation): set the target field to
+   recommendedValue, preserving the surrounding YAML structure, indentation,
+   and inline comments exactly.  A "replace" whose recommendedValue is null
+   means: remove the field.
+3. "merge": merge recommendedValue into the existing value at the path,
+   keeping entries that are not part of the recommendation.
+4. "remove": delete the field entirely.  For list elements matched by a key
    predicate (e.g. a requirements[] entry), remove only the matching element.
-4. If the NodePool key is absent from the file, return the file unchanged.
-5. Preserve everything else exactly as-is: other NodePools, comments, blank
+5. If the NodePool key is absent from the file, return the file unchanged.
+6. Preserve everything else exactly as-is: other NodePools, comments, blank
    lines, indentation style, key ordering.
-6. Output the complete file.  Do not truncate or summarise.
+7. Output the complete file.  Do not truncate or summarise.
 
 YAML file to edit:
 ${yaml_content}
@@ -378,12 +382,14 @@ _ai_call() {
      + {($tp): 16000}')"
 
   local response
-  response="$(curl -sSf --connect-timeout 10 --max-time 300 \
+  # --fail-with-body keeps the error body so failures log the provider's
+  # actual message (e.g. an AccessDeniedException naming the missing action).
+  response="$(curl -sS --fail-with-body --connect-timeout 10 --max-time 300 \
     -X POST "$url" \
     "${auth_args[@]}" \
     -H "content-type: application/json" \
     -d "$payload")" \
-    || { warn "${AI_PROVIDER} API call failed"; return 1; }
+    || { warn "${AI_PROVIDER} API call failed${response:+ — ${response}}"; return 1; }
 
   local stop_reason
   stop_reason="$(jq -r "$stop_filter" <<<"$response")"
@@ -445,12 +451,12 @@ clusters_json="$(ps_get "/clusters")" \
 cluster_count="$(jq '.data | length' <<<"$clusters_json")"
 log "discovered ${cluster_count} cluster(s)"
 
-# uid → display name (used in PR/issue bodies only; never for routing)
+# cluster id → display name (used in PR/issue bodies only; never for routing)
 declare -A CLUSTER_NAME_BY_UID
 while IFS=$'\t' read -r uid name; do
   CLUSTER_NAME_BY_UID["$uid"]="$name"
 done < <(jq -r \
-  '.data[] | select(.uid != null and .uid != "") | [.uid, .name] | @tsv' \
+  '.data[] | select(.id != null and .id != "") | [.id, .name] | @tsv' \
   <<<"$clusters_json")
 
 # ─── state ────────────────────────────────────────────────────────────────────
@@ -522,7 +528,7 @@ for uid in "${MAPPED_UIDS[@]}"; do
       break
     fi
 
-    api_path="/clusters/${uid}/node-groups?period=30d&pageSize=200&hasRecommendations=true"
+    api_path="/clusters/${uid}/node-groups?period=P30D&pageSize=200&hasRecommendations=true"
     if [[ -n "$next_cursor" ]]; then
       # The page token is an opaque server token — URL-encode it.
       api_path="${api_path}&pageToken=$(jq -rn --arg c "$next_cursor" '$c|@uri')"
@@ -551,7 +557,7 @@ for uid in "${MAPPED_UIDS[@]}"; do
         and .recommendations.hasChanges == true
       )
     | {
-        pool:    .recommendations.recommendedConfig.metadata.name,
+        pool:    .id,
         changes: .recommendations.changes
       }
   ' <<<"$recs_json")"
